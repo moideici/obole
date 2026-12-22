@@ -7,7 +7,6 @@ use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-const TOLERANCE: u64 = 30;
 const DUREE: u64 = 3600;
 
 fn heure() -> u64 {
@@ -34,10 +33,10 @@ impl Site {
     fn session(&mut self, r: &Request, corps: &[u8]) -> Result<([u8; 16], u64, String), Refus> {
         let t = heure();
         let cookie = entete(r, "Cookie").and_then(|c| c.split("; ").find_map(|c| c.strip_prefix("__Host-obole="))).ok_or(Refus)?;
-        let s = self.trousseau.ouvrir(&self.contexte, cookie, t, &mut self.tampon)?;
         let preuve = entete(r, "Obole-Preuve").ok_or(Refus)?;
-        let marque = s.lien.as_ref().ok_or(Refus)?.verifier(preuve, &Requete::nouvelle(r.method().as_str(), r.url(), corps), t, TOLERANCE)?;
-        if !self.rejeu.nouvelle(marque, t) || self.revoquees.contains_key(&s.id) {
+        let requete = Requete::nouvelle(r.method().as_str(), r.url(), corps);
+        let s = self.trousseau.admettre(&self.contexte, cookie, preuve, &requete, &self.rejeu, t, &mut self.tampon)?;
+        if self.revoquees.contains_key(&s.id) {
             return Err(Refus);
         }
         Ok((s.id, s.expiration, String::from_utf8_lossy(s.donnees).into_owned()))
@@ -58,7 +57,7 @@ fn main() {
     let mut site = Site {
         trousseau: Trousseau::generer(Reglages::default(), heure()).unwrap(),
         contexte: Contexte::nouveau("http://localhost:8787", "__Host-obole", "demo"),
-        rejeu: AntiRejeu::new(TOLERANCE),
+        rejeu: AntiRejeu::new(30),
         revoquees: HashMap::new(),
         tampon: Tampon::new(),
     };
@@ -80,15 +79,16 @@ fn main() {
         };
         let texte = |t: &str| Response::from_string(t).with_header(h("Content-Type", "text/plain; charset=utf-8"));
         let refus = || texte("Refusé").with_status_code(401);
-        let rep = match (r.method(), r.url()) {
+        let rep = match (r.method(), r.url().trim_end_matches('?')) {
             (Method::Get, "/") => fichier("demo.html", "text/html; charset=utf-8"),
             (Method::Get, "/demo.js") => fichier("dist/demo.js", "text/javascript"),
             (Method::Get, "/sw.js") => fichier("dist/sw.js", "text/javascript"),
+            (_, "/ancien") => texte("").with_status_code(307).with_header(h("Location", "/moi")),
             (Method::Post, "/connexion") => match site.connexion(&corps) {
                 Ok((cookie, chiffre)) => texte(&chiffre).with_header(h("Set-Cookie", &cookie)),
                 Err(_) => refus(),
             },
-            (Method::Get, "/moi") => match site.session(&r, &corps) {
+            (Method::Get | Method::Post, "/moi") => match site.session(&r, &corps) {
                 Ok((_, _, nom)) => texte(&format!("Bonjour {nom}")),
                 Err(_) => refus(),
             },

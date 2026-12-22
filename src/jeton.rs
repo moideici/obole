@@ -5,7 +5,7 @@
 //! clair = drapeau (1) ‖ expiration (5) ‖ id de session (16) ‖ [clé de lien (32)] ‖ données
 //! ```
 
-use crate::{Erreur, Refus, Trousseau, alea, lien::CleLien};
+use crate::{AntiRejeu, Erreur, Refus, Requete, Trousseau, alea, lien::CleLien};
 use aegis::aegis256::Aegis256;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
@@ -45,7 +45,7 @@ pub struct Session<'a> {
     pub id: [u8; 16],
     /// Date d'expiration, en secondes Unix.
     pub expiration: u64,
-    /// Clé partagée avec le navigateur. Si elle est là, exiger une preuve à chaque requête.
+    /// Clé partagée avec le navigateur. Une session liée ne passe que par [`Trousseau::admettre`].
     pub lien: Option<CleLien>,
     pub donnees: &'a [u8],
 }
@@ -123,8 +123,24 @@ impl Trousseau {
         Ok(std::str::from_utf8(&tampon.texte[..t]).expect("base64"))
     }
 
-    /// Ouvre un jeton. Un jeton modifié, d'un autre contexte, trop vieux ou expiré donne [`Refus`].
+    /// Ouvre un jeton **non lié**. Un jeton modifié, d'un autre contexte, trop vieux ou expiré
+    /// donne [`Refus`], et un jeton lié aussi : impossible d'oublier sa preuve.
     pub fn ouvrir<'t>(&self, contexte: &Contexte, jeton: &str, maintenant: u64, tampon: &'t mut Tampon) -> Result<Session<'t>, Refus> {
+        self.dechiffrer(contexte, jeton, maintenant, tampon).and_then(|s| if s.lien.is_none() { Ok(s) } else { Err(Refus) })
+    }
+
+    /// Admet une requête d'une session **liée** : ouvre le jeton, vérifie la preuve du
+    /// navigateur, et refuse une preuve déjà vue. Un jeton non lié est refusé.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admettre<'t>(
+        &self, contexte: &Contexte, jeton: &str, preuve: &str, requete: &Requete, rejeu: &AntiRejeu, maintenant: u64, tampon: &'t mut Tampon,
+    ) -> Result<Session<'t>, Refus> {
+        let s = self.dechiffrer(contexte, jeton, maintenant, tampon)?;
+        let marque = s.lien.as_ref().ok_or(Refus)?.verifier(preuve, requete, maintenant, rejeu.tolerance())?;
+        if rejeu.nouvelle(marque, maintenant) { Ok(s) } else { Err(Refus) }
+    }
+
+    fn dechiffrer<'t>(&self, contexte: &Contexte, jeton: &str, maintenant: u64, tampon: &'t mut Tampon) -> Result<Session<'t>, Refus> {
         if jeton.len() > TEXTE_MAX {
             return Err(Refus);
         }

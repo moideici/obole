@@ -9,7 +9,7 @@ use crate::{Erreur, alea};
 use hkdf::Hkdf;
 use mercure::format::{Destinataires, Ouverture};
 use mercure::xwing::{Identite, TAILLE_PK};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 /// Au plus 200 époques, pour qu'un octet suffise à désigner l'époque sans ambiguïté.
@@ -46,18 +46,19 @@ impl Reglages {
 struct Segment {
     debut: u64,
     position: u64,
-    maillon: Zeroizing<[u8; 32]>,
+    /// Dans sa propre allocation : agrandir ou décaler la liste ne laisse pas de copie du secret.
+    maillon: Box<Zeroizing<[u8; 32]>>,
 }
 
 impl Segment {
     fn neuf(debut: u64) -> Self {
-        let mut maillon = Zeroizing::new([0; 32]);
+        let mut maillon = Box::new(Zeroizing::new([0; 32]));
         alea(&mut maillon[..]);
         Self { debut, position: debut, maillon }
     }
     fn avancer_a(&mut self, epoque: u64) {
         while self.position < epoque {
-            self.maillon = deriver(&self.maillon, b"obole/v1/chaine", self.position);
+            *self.maillon = deriver(&self.maillon, b"obole/v1/chaine", self.position);
             self.position += 1;
         }
     }
@@ -96,7 +97,7 @@ impl Trousseau {
     #[cfg(test)]
     pub(crate) fn fixe(reglages: Reglages, maintenant: u64, maillon: [u8; 32]) -> Self {
         let mut t = Self::generer(reglages, maintenant).unwrap();
-        t.segments[0].maillon = Zeroizing::new(maillon);
+        *t.segments[0].maillon = Zeroizing::new(maillon);
         t.preparer();
         t
     }
@@ -171,6 +172,9 @@ impl Trousseau {
 
     /// Exporte le trousseau dans un fichier Mercure (X-Wing) pour 1 à 8 serveurs.
     ///
+    /// Transmettre son [`empreinte`](Self::empreinte) à part, par un canal sûr : la clé d'un
+    /// serveur est publique, donc n'importe qui peut fabriquer un export pour lui.
+    ///
     /// Un export gardé en sauvegarde annule la destruction des clés : le supprimer
     /// une fois importé.
     pub fn exporter(&self, serveurs: &[[u8; TAILLE_PK]]) -> Result<Vec<u8>, Erreur> {
@@ -188,8 +192,17 @@ impl Trousseau {
         mercure::format::chiffrer(&o, Destinataires::Cles(serveurs)).map_err(|_| Erreur::Export)
     }
 
-    /// Relit un export. Appeler ensuite [`avancer`](Self::avancer).
-    pub fn importer(export: &[u8], serveur: &Identite) -> Result<Self, Erreur> {
+    /// SHA-256 d'un export, à comparer à l'arrivée.
+    pub fn empreinte(export: &[u8]) -> [u8; 32] {
+        Sha256::digest(export).into()
+    }
+
+    /// Relit un export, seulement s'il a l'empreinte attendue : un export fabriqué par un
+    /// autre, ou un ancien remis en place, est refusé. Appeler ensuite [`avancer`](Self::avancer).
+    pub fn importer(export: &[u8], empreinte: &[u8; 32], serveur: &Identite) -> Result<Self, Erreur> {
+        if Self::empreinte(export) != *empreinte {
+            return Err(Erreur::Import);
+        }
         let clair = mercure::format::dechiffrer(export, Ouverture::Identites(std::slice::from_ref(serveur)))
             .map_err(|_| Erreur::Import)?;
         Self::lire(&clair).ok_or(Erreur::Import)
@@ -216,7 +229,7 @@ impl Trousseau {
             if position < debut || !suite {
                 return None;
             }
-            let mut maillon = Zeroizing::new([0; 32]);
+            let mut maillon = Box::new(Zeroizing::new([0; 32]));
             maillon.copy_from_slice(&b[16..]);
             segments.push(Segment { debut, position, maillon });
         }
@@ -296,8 +309,11 @@ mod tests {
         a.avancer(1020).unwrap();
         a.renouveler(105).unwrap();
         let export = a.exporter(&[*s1.cle_publique(), *s2.cle_publique()]).unwrap();
-        assert!(Trousseau::importer(&export, &intrus).is_err());
-        let mut b = Trousseau::importer(&export, &s2).unwrap();
+        let e = Trousseau::empreinte(&export);
+        assert!(Trousseau::importer(&export, &e, &intrus).is_err());
+        let faux = Trousseau::generer(R, 1020).unwrap().exporter(&[*s2.cle_publique()]).unwrap();
+        assert!(Trousseau::importer(&faux, &e, &s2).is_err(), "export d'un attaquant");
+        let mut b = Trousseau::importer(&export, &e, &s2).unwrap();
         for e in 102..=110 {
             a.avancer(e * 10).unwrap();
             b.avancer(e * 10).unwrap();

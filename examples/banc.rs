@@ -27,16 +27,25 @@ fn main() {
     for n in [0usize, 100, 256, 1024] {
         let d = vec![1; n];
         let s = Session { id: [1; 16], expiration: T + 60, lien: Some(lien.clone()), donnees: &d };
+        let libre = Session { id: s.id, expiration: s.expiration, lien: None, donnees: &d };
         mesurer(&format!("sceller, {n} o"), 20_000, || {
             black_box(t.sceller(&ctx, &s, T, &mut a).unwrap());
         });
-        let j = t.sceller(&ctx, &s, T, &mut a).unwrap();
+        let j = t.sceller(&ctx, &libre, T, &mut a).unwrap();
         mesurer(&format!("ouvrir,  {n} o ({} caractères)", j.len()), 20_000, || {
             black_box(t.ouvrir(&ctx, black_box(j), T, &mut b).unwrap());
         });
     }
     let r = || Requete::nouvelle("GET", "/compte?page=2", b"");
     let p = lien.prouver(&r(), T);
+    let s = Session { id: [1; 16], expiration: T + 60, lien: Some(lien.clone()), donnees: &[1; 100] };
+    let j = t.sceller(&ctx, &s, T, &mut a).unwrap();
+    // Une preuve par appel, préparées d'avance : c'est une requête réelle, anti-rejeu compris.
+    let preuves: Vec<String> = (0..31 * 20_000).map(|_| lien.prouver(&r(), T)).collect();
+    let (rejeu, mut suite) = (AntiRejeu::new(30), preuves.iter());
+    mesurer("admettre une requête complète, 100 o", 20_000, || {
+        black_box(t.admettre(&ctx, j, suite.next().unwrap(), &r(), &rejeu, T, &mut b).unwrap());
+    });
     mesurer("vérifier une preuve", 20_000, || {
         black_box(lien.verifier(&p, &r(), T, 30).unwrap());
     });
