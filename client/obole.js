@@ -134,7 +134,8 @@ export async function signer(requete) {
       redirect: requete.redirect, cache: requete.cache, signal: requete.signal });
   };
   const r = await envoyer(requete.url, requete.method, corps);
-  // Redirection suivie par fetch : la preuve était celle de la première adresse. On la refait.
-  const suivie = r.redirected && r.status === 401 && new URL(r.url).origin === self.location.origin;
-  return suivie ? envoyer(r.url, requete.method === "HEAD" ? "HEAD" : "GET") : r;
+  // Lecture redirigée par fetch : la preuve était celle de la première adresse, on la refait.
+  // Jamais pour une écriture : on ne sait pas si elle a eu lieu, et un GET la ferait croire réussie.
+  const suivie = !avecCorps && r.redirected && r.status === 401 && new URL(r.url).origin === self.location.origin;
+  return suivie ? envoyer(r.url, requete.method) : r;
 }

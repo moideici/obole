@@ -21,7 +21,12 @@ Petit frère de [Janus](https://github.com/moideici/janus) et de [Mercure](https
 
 ## Ce qu'Obole n'arrête pas
 - Un logiciel malveillant qui lit la **mémoire** du navigateur, ou qui agit à la place de la personne.
-- Un script malveillant dans la page : il agit en direct, et s'il est là au moment de la connexion, il vole la clé.
+- Un script malveillant dans la page : il agit en direct, et s'il est là au moment de la connexion ou du déverrouillage, il vole la clé.
+- Un lien venu d'un autre site ouvre une page avec la session, même en `SameSite=Strict` : une requête GET ne doit rien modifier.
+- Un serveur redémarré peut accepter une seconde fois une preuve de moins de 30 s.
+- Un serveur dont l'identité Mercure est volée : il faut changer l'identité, pas seulement les clés.
+
+Une écriture (POST, PUT, DELETE) faite par `fetch` ne doit pas être redirigée : elle rendrait une erreur 401, même si elle a eu lieu.
 
 ## La contrepartie
 La clé vit en mémoire. Quand le dernier onglet du site se ferme, il faut se reconnecter, ou rouvrir la session d'un geste avec une passkey (en option).

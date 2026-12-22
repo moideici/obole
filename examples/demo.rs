@@ -83,12 +83,12 @@ fn main() {
             (Method::Get, "/") => fichier("demo.html", "text/html; charset=utf-8"),
             (Method::Get, "/demo.js") => fichier("dist/demo.js", "text/javascript"),
             (Method::Get, "/sw.js") => fichier("dist/sw.js", "text/javascript"),
-            (Method::Get, "/ancien") => texte("").with_status_code(302).with_header(h("Location", "/moi")),
+            (_, "/ancien") => texte("").with_status_code(307).with_header(h("Location", "/moi")),
             (Method::Post, "/connexion") => match site.connexion(&corps) {
                 Ok((cookie, chiffre)) => texte(&chiffre).with_header(h("Set-Cookie", &cookie)),
                 Err(_) => refus(),
             },
-            (Method::Get, "/moi") => match site.session(&r, &corps) {
+            (Method::Get | Method::Post, "/moi") => match site.session(&r, &corps) {
                 Ok((_, _, nom)) => texte(&format!("Bonjour {nom}")),
                 Err(_) => refus(),
             },

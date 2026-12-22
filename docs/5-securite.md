@@ -39,7 +39,7 @@
 **Ce que les modèles ne couvrent pas :** la chaîne est modélisée sur trois maillons (la suite est la même étape répétée), le rejeu, les dates et la passkey n'y sont pas, et le code Rust n'est pas lié aux modèles. Personne d'autre ne les a relus.
 
 ## Relecture
-Le 22/12/2026, un autre modèle a relu la branche. Il a trouvé une faille CSRF bloquante, une clé qui revenait après déconnexion, des maillons mal effacés et un import non authentifié. Tout est corrigé et couvert par un test. Ce n'est pas un audit.
+Le 22/12/2026, un autre modèle a relu la branche. Il a trouvé une faille CSRF bloquante, une clé qui revenait après déconnexion, des maillons mal effacés et un import non authentifié. Une seconde passe a trouvé une régression dans ces corrections (écriture redirigée qui paraissait réussie). Tout est corrigé. Ce n'est pas un audit.
 
 ## Vérifications
 - Mémoire rendue au système fouillée : aucun maillon de la chaîne n'y reste, avec un témoin.

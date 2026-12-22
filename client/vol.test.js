@@ -70,6 +70,8 @@ test("redirections, adresses et rechargement forcé", () => avec(async (contexte
   await clic(page, "#entrer", "Bonjour Camille");
   const lire = (u, o) => page.evaluate(async ([u, o]) => (await fetch(u, o)).text(), [u, o]);
   assert.equal(await lire("/ancien"), "Bonjour Camille");
+  assert.equal(await lire("/moi", { method: "POST", body: "x" }), "Bonjour Camille");
+  assert.equal(await lire("/ancien", { method: "POST", body: "x" }), "Refusé", "une écriture redirigée ne paraît pas réussie");
   assert.equal(await (await page.goto(`${SITE}/ancien`)).text(), "Bonjour Camille", "navigation redirigée");
   await ouvrir(page);
   assert.equal(await lire("/moi?"), "Bonjour Camille");
@@ -222,6 +224,11 @@ test("la passkey rouvre la session une fois la mémoire perdue", () => avec(asyn
   await clic(page, "#entrer", "Bonjour Camille");
   await redemarrer();
   await clic(page, "#moi", "Refusé");
+  // Un geste refusé ne détruit pas le coffre.
+  await page.evaluate(() => { const g = navigator.credentials.get.bind(navigator.credentials); let n = 0;
+    navigator.credentials.get = (o) => (n++ ? g(o) : Promise.reject(new DOMException("annulé", "NotAllowedError"))); });
+  await page.check("#passkey");
+  await clic(page, "#entrer", "annulé");
   await clic(page, "#rouvrir", "Bonjour Camille");
   await clic(page, "#moi", "Bonjour Camille");
 }));

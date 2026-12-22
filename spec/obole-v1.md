@@ -87,7 +87,7 @@ mac = HMAC-SHA-256(L, "obole/v1/preuve" ‖ BE40(date) ‖ random
                       ‖ BE32(|method|) ‖ method ‖ BE32(|target|) ‖ target ‖ SHA-256(body))
 ```
 
-`target` is the path and query exactly as sent, including a trailing `?`, without the fragment. A redirected request needs a new proof for its new target. An empty body has the hash of the empty string.
+`target` is the path and query exactly as sent, including a trailing `?`, without the fragment. A redirected request needs a new proof for its new target. A client MAY retry a redirected GET or HEAD with a new proof; it MUST NOT do so for other methods, so servers SHOULD NOT redirect them. An empty body has the hash of the empty string.
 
 The server opens the token, then checks `mac` in constant time and `|date − t| ≤ 30`. If `flag = 1`, a request without a valid proof MUST be rejected. A linked token without a valid proof, and an unlinked token where a linked one is expected, are both rejections. A server MUST remember the first 16 bytes of accepted `mac` values for at least 61 seconds and reject repeats. This memory is per server.
 

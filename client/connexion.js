@@ -3,11 +3,12 @@ import { ml_kem768_x25519 as xwing } from "@noble/post-quantum/hybrid.js";
 import { deriverLien, garderLien } from "./obole.js";
 
 // `envoyer(clePublique)` fait la connexion et rend le chiffré renvoyé par le serveur.
-// Avec `passkey`, la session se rouvre après un redémarrage par un geste (`deverrouiller`).
+// Avec `passkey: true`, la session se rouvre après un redémarrage par un geste (`deverrouiller`).
+// `passkey: "nouvelle"` en crée une autre, à proposer si l'ancienne a été supprimée.
 export async function lier(envoyer, { passkey = false } = {}) {
-  // D'abord la passkey, tant que le clic compte encore. Si l'ancienne ne répond plus
-  // (supprimée, par exemple), on l'oublie : le prochain essai en créera une autre.
-  const coffre = passkey ? await ouvrirCoffre((await lire("coffre"))?.id).catch(async (e) => { await effacerCoffre(); throw e; }) : null;
+  // D'abord la passkey, tant que le clic compte encore. Un échec ne touche pas au coffre :
+  // WebAuthn ne dit pas si la personne a annulé ou si la passkey a été supprimée.
+  const coffre = passkey ? await ouvrirCoffre(passkey === "nouvelle" ? undefined : (await lire("coffre"))?.id) : null;
   const { publicKey, secretKey } = xwing.keygen();
   const chiffre = await envoyer(publicKey);
   const secret = xwing.decapsulate(chiffre, secretKey);
