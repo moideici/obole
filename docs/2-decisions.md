@@ -28,3 +28,15 @@ Pourquoi : le serveur reste sans mémoire, et tous les serveurs qui ont le trous
 
 ## 2026-12-22 — Le mode « secret » passe après
 Pourquoi : priorité aux cookies, décidée par la personne.
+
+## 2026-12-22 — La clé du navigateur reste en mémoire
+Pourquoi : Chromium écrit en clair les clés d'IndexedDB, même non exportables ; un profil copié ouvrait la session. Les pages gardent la clé et la rendent au service worker quand il redémarre.
+Contrepartie : dernier onglet fermé, session verrouillée.
+Écarté : IndexedDB (première version), sessionStorage (écrit sur le disque aussi, et en octets lisibles).
+
+## 2026-12-22 — Passkey en option, par son extension PRF
+Pourquoi : elle donne un secret symétrique, donc post-quantique, qui emballe la clé en AES-256-GCM. Sa signature classique n'est pas utilisée.
+Écarté : l'imposer. Elle demande un geste, et toutes les passkeys n'ont pas cette extension.
+
+## 2026-12-22 — `ouvrir` refuse les jetons liés
+Pourquoi : un développeur pouvait ouvrir le cookie et oublier la preuve. `admettre` fait tout, anti-rejeu compris, et refuse les jetons non liés.

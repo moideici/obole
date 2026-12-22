@@ -14,13 +14,16 @@ const sha256 = async (o) => new Uint8Array(await crypto.subtle.digest("SHA-256",
 export const versTexte = (o) => btoa(String.fromCharCode(...o)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 export const depuisTexte = (t) => Uint8Array.from(atob(t.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
 
-// Dérive la clé de lien. Elle naît non exportable : le JavaScript ne voit jamais ses octets.
-export async function deriverLien(secret, clePublique, chiffre) {
+const HMAC = { name: "HMAC", hash: "SHA-256", length: 256 };
+
+// Dérive la clé de lien, non exportable : le JavaScript ne voit jamais ses octets.
+// `exportable` ne sert qu'à l'emballer pour la passkey (connexion.js).
+export async function deriverLien(secret, clePublique, chiffre, exportable = false) {
   const info = joindre(utf8.encode("obole/v1/lien"), await sha256(joindre(clePublique, chiffre)));
   const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info },
-    base, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"]);
+    base, HMAC, exportable, ["sign"]);
 }
 
 // Preuve d'une requête. `date` et `alea` ne servent qu'aux tests.
@@ -33,18 +36,77 @@ export async function prouver(cle, methode, cible, corps = new Uint8Array(), dat
   return versTexte(joindre(tete, new Uint8Array(mac)));
 }
 
-// La clé vit dans IndexedDB, partagée entre la page et le service worker.
-const magasin = (mode, action) => new Promise((ok, ko) => {
-  const o = indexedDB.open("obole", 1);
-  o.onupgradeneeded = () => o.result.createObjectStore("cles");
-  o.onerror = () => ko(o.error);
-  o.onsuccess = () => {
-    const t = o.result.transaction("cles", mode);
-    const r = action(t.objectStore("cles"));
-    t.oncomplete = () => { o.result.close(); ok(r.result); };
-    t.onerror = () => { o.result.close(); ko(t.error); };
-  };
+// --- Garde de la clé, en mémoire seulement ---
+//
+// Chromium écrit en clair sur le disque les clés rangées dans IndexedDB, même non
+// exportables. La clé reste donc en mémoire : chaque page en garde une copie et la rend
+// au service worker, que le navigateur arrête et relance sans prévenir.
+// Quand le dernier onglet du site se ferme, la clé disparaît.
+
+let cle = null;
+
+const demander = (cible, message, attente) => new Promise((ok) => {
+  const { port1, port2 } = new MessageChannel();
+  const fin = (c) => { clearTimeout(minuterie); port1.close(); ok(c ?? null); };
+  const minuterie = setTimeout(fin, attente, null);
+  port1.onmessage = (e) => fin(e.data);
+  cible.postMessage(message, [port2]);
 });
-export const lireLien = () => magasin("readonly", (s) => s.get("lien"));
-export const garderLien = (cle) => magasin("readwrite", (s) => s.put(cle, "lien"));
-export const oublierLien = () => magasin("readwrite", (s) => s.delete("lien"));
+
+// À appeler dans chaque page. Rend vrai si la session est déverrouillée.
+export async function demarrer(sw = "/sw.js") {
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data?.obole === "rendre") e.ports[0].postMessage(cle);
+    if (e.data?.obole === "oublier") cle = null;
+  });
+  navigator.serviceWorker.startMessages();
+  await navigator.serviceWorker.register(sw, { type: "module" });
+  await navigator.serviceWorker.ready;
+  if (!navigator.serviceWorker.controller)
+    await new Promise((ok) => navigator.serviceWorker.addEventListener("controllerchange", ok, { once: true }));
+  cle ??= await demander(navigator.serviceWorker.controller, { obole: "donner" }, 1000);
+  return cle !== null;
+}
+
+export async function garderLien(nouvelle) {
+  cle = nouvelle;
+  await demander(navigator.serviceWorker.controller, { obole: "garder", cle }, 1000);
+}
+
+export async function oublierLien() {
+  cle = null;
+  await demander(navigator.serviceWorker.controller, { obole: "oublier" }, 1000);
+}
+
+// Côté service worker.
+async function retrouver(sauf) {
+  if (cle) return cle;
+  const pages = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((p) => p.id !== sauf);
+  if (!pages.length) return null;
+  // La première page qui a la clé répond ; une page figée ne bloque pas les autres.
+  const trouvee = await Promise.any(pages.map(async (p) => (await demander(p, { obole: "rendre" }, 300)) ?? Promise.reject())).catch(() => null);
+  return (cle ??= trouvee);
+}
+
+export async function recevoir(e) {
+  const repondre = (v) => e.ports[0].postMessage(v);
+  if (e.data?.obole === "donner") repondre(await retrouver(e.source.id));
+  if (e.data?.obole === "garder") { cle = e.data.cle; repondre(true); }
+  if (e.data?.obole === "oublier") {
+    cle = null;
+    for (const p of await self.clients.matchAll({ includeUncontrolled: true })) p.postMessage({ obole: "oublier" });
+    repondre(true);
+  }
+}
+
+export async function signer(requete, url) {
+  const lien = await retrouver();
+  if (!lien) return fetch(requete);
+  const avecCorps = !["GET", "HEAD"].includes(requete.method);
+  const corps = avecCorps ? new Uint8Array(await requete.clone().arrayBuffer()) : undefined;
+  const entetes = new Headers(requete.headers);
+  entetes.set("obole-preuve", await prouver(lien, requete.method, url.pathname + url.search, corps));
+  // Une navigation ne se recopie pas : on refait la requête, redirections laissées au navigateur.
+  return fetch(url, { method: requete.method, headers: entetes, body: corps, credentials: "same-origin",
+    redirect: requete.redirect, cache: requete.cache, signal: requete.signal });
+}

@@ -11,6 +11,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use mercure::xwing;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -83,8 +84,8 @@ impl CleLien {
         URL_SAFE_NO_PAD.encode(p)
     }
 
-    /// Vérifie la preuve d'une requête, à `tolerance` secondes près. Rend sa marque, à donner
-    /// à [`AntiRejeu::nouvelle`] si rejouer la même requête dans ce délai serait gênant.
+    /// Vérifie seulement la preuve, à `tolerance` secondes près, et rend sa marque pour
+    /// [`AntiRejeu::nouvelle`]. Préférer [`Trousseau::admettre`](crate::Trousseau::admettre), qui fait tout.
     pub fn verifier(&self, preuve: &str, requete: &Requete, maintenant: u64, tolerance: u64) -> Result<[u8; 16], Refus> {
         if preuve.len() != PREUVE_TEXTE {
             return Err(Refus);
@@ -101,6 +102,12 @@ impl CleLien {
     }
 }
 
+/// SHA-256 d'un corps vide : le cas de presque toutes les requêtes.
+const CORPS_VIDE: [u8; 32] = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93,
+    0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
+
 /// Ce que la preuve couvre.
 pub struct Requete<'a> {
     methode: &'a str,
@@ -111,7 +118,8 @@ pub struct Requete<'a> {
 impl<'a> Requete<'a> {
     /// `cible` : chemin et paramètres, tels qu'ils arrivent (`/compte?page=2`).
     pub fn nouvelle(methode: &'a str, cible: &'a str, corps: &[u8]) -> Self {
-        Self::avec_empreinte(methode, cible, Sha256::digest(corps).into())
+        let empreinte = if corps.is_empty() { CORPS_VIDE } else { Sha256::digest(corps).into() };
+        Self::avec_empreinte(methode, cible, empreinte)
     }
     /// Pour un corps lu en flux : donner son SHA-256.
     pub fn avec_empreinte(methode: &'a str, cible: &'a str, empreinte: [u8; 32]) -> Self {
@@ -119,31 +127,49 @@ impl<'a> Requete<'a> {
     }
 }
 
-/// Mémoire des preuves déjà vues, bornée à deux fenêtres de temps. Propre à un serveur.
+/// Mémoire des preuves déjà vues, bornée à deux fenêtres de temps. Propre à un serveur,
+/// partageable entre ses fils d'exécution.
 pub struct AntiRejeu {
-    duree: u64,
+    tolerance: u64,
+    vues: Mutex<Vues>,
+}
+
+#[derive(Default)]
+struct Vues {
     debut: u64,
     recentes: HashSet<[u8; 16]>,
     anciennes: HashSet<[u8; 16]>,
 }
 
 impl AntiRejeu {
-    /// `tolerance` : la même que pour [`CleLien::verifier`].
+    /// `tolerance` : écart d'horloge admis avec le navigateur, en secondes (30 convient).
     pub fn new(tolerance: u64) -> Self {
-        // Une preuve est acceptée de date − tolérance à date + tolérance, bornes comprises.
-        Self { duree: 2 * tolerance + 1, debut: 0, recentes: HashSet::new(), anciennes: HashSet::new() }
+        Self { tolerance, vues: Mutex::default() }
+    }
+
+    pub(crate) fn tolerance(&self) -> u64 {
+        self.tolerance
     }
 
     /// Vrai si la marque n'avait pas encore été vue.
-    pub fn nouvelle(&mut self, marque: [u8; 16], maintenant: u64) -> bool {
-        let ecoule = maintenant.saturating_sub(self.debut);
-        if ecoule >= self.duree {
-            self.anciennes = std::mem::take(&mut self.recentes);
-            if ecoule >= 2 * self.duree {
-                self.anciennes.clear();
+    pub fn nouvelle(&self, marque: [u8; 16], maintenant: u64) -> bool {
+        // Une preuve est acceptée de date − tolérance à date + tolérance, bornes comprises.
+        let duree = 2 * self.tolerance + 1;
+        let mut v = self.vues.lock().unwrap_or_else(PoisonError::into_inner);
+        let ecoule = maintenant.saturating_sub(v.debut);
+        if ecoule >= duree {
+            v.anciennes = std::mem::take(&mut v.recentes);
+            if ecoule >= 2 * duree {
+                v.anciennes.clear();
             }
-            self.debut = maintenant;
+            v.debut = maintenant;
         }
-        !self.anciennes.contains(&marque) && self.recentes.insert(marque)
+        !v.anciennes.contains(&marque) && v.recentes.insert(marque)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn empreinte_du_corps_vide() {
+    assert_eq!(CORPS_VIDE, <[u8; 32]>::from(Sha256::digest(b"")));
 }

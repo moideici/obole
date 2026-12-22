@@ -28,10 +28,10 @@ fn chemin_rapide_sans_allocation() {
     let (mut a, mut b) = (Tampon::new(), Tampon::new());
     let avant = N.load(Relaxed);
     for _ in 0..100 {
-        let s = Session { id: [1; 16], expiration: 1_800_000_060, lien: Some(l.clone()), donnees: b"x" };
+        let s = Session { id: [1; 16], expiration: 1_800_000_060, lien: None, donnees: b"x" };
         let j = t.sceller(&c, &s, 1_800_000_000, &mut a).unwrap();
-        let s = t.ouvrir(&c, j, 1_800_000_000, &mut b).unwrap();
-        s.lien.unwrap().verifier(&p, &Requete::nouvelle("GET", "/", b""), 1_800_000_000, 30).unwrap();
+        t.ouvrir(&c, j, 1_800_000_000, &mut b).unwrap();
+        l.verifier(&p, &Requete::nouvelle("GET", "/", b""), 1_800_000_000, 30).unwrap();
     }
     assert_eq!(N.load(Relaxed) - avant, 0);
 }

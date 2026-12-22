@@ -18,6 +18,9 @@ fn sceller(t: &Trousseau, donnees: &[u8], lien: Option<CleLien>, quand: u64, dur
 fn ouvre(t: &Trousseau, j: &str, quand: u64) -> bool {
     t.ouvrir(&ctx(), j, quand, &mut Tampon::new()).is_ok()
 }
+fn admet(t: &Trousseau, j: &str, p: &str, rejeu: &AntiRejeu) -> bool {
+    t.admettre(&ctx(), j, p, &Requete::nouvelle("GET", "/", b""), rejeu, T, &mut Tampon::new()).is_ok()
+}
 
 #[test]
 fn aller_retour_toutes_tailles() {
@@ -28,7 +31,12 @@ fn aller_retour_toutes_tailles() {
         for l in [None, Some(lien())] {
             let j = sceller(&t, &d, l.clone(), T, 60);
             assert!(j.len() <= jeton::TEXTE_MAX);
-            let s = t.ouvrir(&ctx(), &j, T, &mut b).unwrap();
+            let r = Requete::nouvelle("GET", "/", b"");
+            let s = match &l {
+                None => t.ouvrir(&ctx(), &j, T, &mut b),
+                Some(l) => t.admettre(&ctx(), &j, &l.prouver(&r, T), &r, &AntiRejeu::new(30), T, &mut b),
+            }
+            .unwrap();
             assert_eq!((s.donnees, s.id, s.expiration), (&d[..], [7; 16], T + 60));
             assert_eq!(s.lien.is_some(), l.is_some());
         }
@@ -44,19 +52,24 @@ fn chaque_caractere_modifie_est_refuse() {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+/ .";
     // Trois longueurs, pour couvrir les bits de fin inutilisés du base64.
     for d in [&b"a"[..], b"ab", b"abc"] {
-        let bon = sceller(&t, d, Some(lien()), T, 60);
+        let l = lien();
+        let bon = sceller(&t, d, Some(l.clone()), T, 60);
+        // Même preuve, mémoire neuve à chaque essai : seul le jeton est mis en cause.
+        let preuve = l.prouver(&Requete::nouvelle("GET", "/", b""), T);
+        let passe = |j: &str| ouvre(&t, j, T) || admet(&t, j, &preuve, &AntiRejeu::new(30));
+        assert!(passe(&bon));
         for i in 0..bon.len() {
             for &c in ALPHABET {
                 let mut m = bon.clone().into_bytes();
                 if m[i] != c {
                     m[i] = c;
-                    assert!(!ouvre(&t, std::str::from_utf8(&m).unwrap(), T), "position {i}");
+                    assert!(!passe(std::str::from_utf8(&m).unwrap()), "position {i}");
                 }
             }
-            assert!(!ouvre(&t, &bon[..i], T));
+            assert!(!passe(&bon[..i]));
         }
         for suffixe in ["A", "AAAA", "=", "\n"] {
-            assert!(!ouvre(&t, &format!("{bon}{suffixe}"), T));
+            assert!(!passe(&format!("{bon}{suffixe}")));
         }
     }
 }
@@ -133,7 +146,7 @@ fn preuve_liee_a_la_requete() {
 fn rejeu() {
     let l = lien();
     let r = Requete::nouvelle("POST", "/virement", b"");
-    let mut vues = AntiRejeu::new(30);
+    let vues = AntiRejeu::new(30);
     // La preuve la plus durable : datée de 30 s dans le futur, acceptée pendant 61 s.
     let p = l.prouver(&r, T + 30);
     assert!(vues.nouvelle([1; 16], T - 60));
@@ -151,4 +164,18 @@ fn cles_de_navigateur_invalides() {
     let mut m = bonne;
     m[..3].fill(0xff); // coefficients ML-KEM ≥ q
     assert!(CleLien::etablir(&m).is_err());
+}
+
+#[test]
+fn la_preuve_ne_s_oublie_pas() {
+    let t = Trousseau::generer(Reglages::default(), T).unwrap();
+    let (l, rejeu) = (lien(), AntiRejeu::new(30));
+    let (lie, libre) = (sceller(&t, b"x", Some(l.clone()), T, 60), sceller(&t, b"x", None, T, 60));
+    let p = l.prouver(&Requete::nouvelle("GET", "/", b""), T);
+    assert!(!ouvre(&t, &lie, T), "un jeton lié ne s'ouvre pas sans preuve");
+    assert!(!admet(&t, &libre, &p, &rejeu), "un jeton non lié ne passe pas pour lié");
+    assert!(!admet(&t, &lie, "", &rejeu));
+    assert!(!admet(&t, &lie, &lien().prouver(&Requete::nouvelle("GET", "/", b""), T), &rejeu));
+    assert!(admet(&t, &lie, &p, &rejeu));
+    assert!(!admet(&t, &lie, &p, &rejeu), "rejeu");
 }

@@ -65,9 +65,19 @@ At login, over TLS:
 2. The server authenticates the user, checks `pk` (FIPS 203 encapsulation-key check, canonical X25519 part), and computes `(ss, ct) = X-Wing.Encaps(pk)`.
 3. Both sides derive `L = HKDF(ss, "obole/v1/lien" ‖ SHA-256(pk ‖ ct))`.
 4. The server seals `L` in the token (`flag = 1`), sends `ct`, and forgets `L`.
-5. The browser stores `L` as a non-extractable key and erases its secret key.
+5. The browser holds `L` as a non-extractable key **in memory only** and erases its secret key. It MUST NOT write `L` to persistent storage, IndexedDB included: browsers may store non-extractable keys in the clear.
 
 Renewed tokens carry the same `L` and session id.
+
+### 5.1 Reopening with a passkey (optional, client only)
+The browser MAY keep `L` on disk wrapped under a WebAuthn PRF output, for a random 32-byte `salt`:
+
+```
+KEK     = HKDF(PRF(passkey, salt), "obole/v1/coffre")
+wrapped = AES-256-GCM(KEK, iv = 12 random bytes, L)
+```
+
+User verification MUST be required. A fresh `salt` is drawn at each login.
 
 ## 6. Proof
 Each request carries the header `Obole-Preuve: b64( BE40(date) ‖ random (16) ‖ mac )`, 71 characters:
@@ -79,7 +89,7 @@ mac = HMAC-SHA-256(L, "obole/v1/preuve" ‖ BE40(date) ‖ random
 
 `target` is the path and query exactly as sent. An empty body has the hash of the empty string.
 
-The server opens the token, then checks `mac` in constant time and `|date − t| ≤ 30`. If `flag = 1`, a request without a valid proof MUST be rejected. A server SHOULD remember the first 16 bytes of accepted `mac` values for 61 seconds and reject repeats; it MUST do so if repeating a request is harmful.
+The server opens the token, then checks `mac` in constant time and `|date − t| ≤ 30`. If `flag = 1`, a request without a valid proof MUST be rejected. A linked token without a valid proof, and an unlinked token where a linked one is expected, are both rejections. A server MUST remember the first 16 bytes of accepted `mac` values for at least 61 seconds and reject repeats. This memory is per server.
 
 ## 7. Limits
-A copy of the whole browser profile contains both the cookie and `L`. See [`docs/5-securite.md`](../docs/5-securite.md).
+An attacker who reads the browser's memory, or runs code in the page, can use `L`. See [`docs/5-securite.md`](../docs/5-securite.md).

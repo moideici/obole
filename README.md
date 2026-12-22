@@ -1,6 +1,6 @@
 # Obole
 
-**Des cookies de session scellés, post-quantiques, ouverts en moins d'une demi-microseconde, et inutiles une fois volés seuls.**
+**Des cookies de session scellés, post-quantiques, vérifiés en moins d'une microseconde, et inutiles une fois volés, même avec tout le profil du navigateur.**
 
 > ⚠️ **Prototype de recherche.** Aucun audit, aucune relecture. **Pas de vraies sessions.**
 
@@ -8,20 +8,23 @@ Petit frère de [Janus](../janus) et [Mercure](../mercure). L'obole est la pièc
 
 | | Mesuré (Ryzen 7 260, un cœur) |
 |---|---|
-| Sceller 100 o / 256 o | 181 ns / 253 ns |
-| Ouvrir 100 o / 256 o | 175 ns / 256 ns |
-| Vérifier la preuve d'une requête | 446 ns |
-| Établir le lien, à la connexion | 80 µs |
+| Sceller 100 o / 256 o | 211 ns / 270 ns |
+| Ouvrir 100 o / 256 o | 174 ns / 245 ns |
+| **Admettre une requête entière** (cookie, preuve, anti-rejeu) | **819 ns** |
+| Établir le lien, à la connexion | 83 µs |
 | Cookie de 100 o de données | 292 caractères avec le lien, 250 sans |
 
 ## Trois idées
 1. **Rien de lent dans une requête.** Le cookie est scellé en AEGIS-256, avec une clé de 256 bits : c'est déjà post-quantique. X-Wing (ML-KEM-768 et X25519) ne sert qu'à la connexion et au transport des clés entre serveurs.
 2. **Expirer, c'est détruire la clé.** Une clé par époque, dans une chaîne à sens unique. Passé la fenêtre, personne ne peut plus ouvrir le cookie, serveur compris.
-3. **Le cookie seul ne suffit pas.** Chaque requête porte un HMAC fait avec une clé que seul le navigateur possède. Le serveur ne retient rien : cette clé est scellée dans le cookie.
+3. **Le cookie seul ne suffit pas.** Chaque requête porte un HMAC fait avec une clé que seul le navigateur possède. Le serveur ne retient pas cette clé : elle est scellée dans le cookie. Le navigateur ne l'écrit jamais en clair sur le disque.
 
 ## Ce qu'Obole n'arrête pas
-- **La copie du profil du navigateur.** Chromium range la clé en clair dans IndexedDB, même « non exportable » (vérifié). Un logiciel voleur qui copie le cookie **et** ce dossier passe.
+- Un logiciel malveillant qui lit la **mémoire** du navigateur, ou qui agit à la place de la personne.
 - Un script malveillant dans la page : il ne sort pas la clé, mais il agit tant que la page est ouverte.
+
+## La contrepartie
+La clé vit en mémoire. Quand le dernier onglet du site se ferme, il faut se reconnecter, ou rouvrir la session d'un geste avec une passkey (en option).
 
 ## Lancer
 ```bash
@@ -29,6 +32,7 @@ cargo test
 cargo run --release --example banc
 npm --prefix client install && npm --prefix client run build
 cargo run --release --example demo        # http://localhost:8787
+sh scripts/navigateur.sh                  # les vols, dans un vrai Chromium
 ```
 
 ## Utiliser
@@ -40,8 +44,7 @@ let (lien, chiffre) = CleLien::etablir(&cle_du_navigateur)?;           // à la 
 let s = Session { id: Session::nouvel_id(), expiration, lien: Some(lien), donnees };
 let cookie = t.sceller(&ctx, &s, maintenant, &mut tampon)?;
 
-let s = t.ouvrir(&ctx, cookie, maintenant, &mut tampon)?;              // à chaque requête
-s.lien.ok_or(Refus)?.verifier(preuve, &Requete::nouvelle("GET", "/moi", b""), maintenant, 30)?;
+let s = t.admettre(&ctx, cookie, preuve, &Requete::nouvelle("GET", "/moi", b""), &rejeu, maintenant, &mut tampon)?;   // à chaque requête
 
 t.avancer(maintenant)?;                                                // au moins une fois par époque
 ```

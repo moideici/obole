@@ -7,7 +7,6 @@ use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-const TOLERANCE: u64 = 30;
 const DUREE: u64 = 3600;
 
 fn heure() -> u64 {
@@ -34,10 +33,10 @@ impl Site {
     fn session(&mut self, r: &Request, corps: &[u8]) -> Result<([u8; 16], u64, String), Refus> {
         let t = heure();
         let cookie = entete(r, "Cookie").and_then(|c| c.split("; ").find_map(|c| c.strip_prefix("__Host-obole="))).ok_or(Refus)?;
-        let s = self.trousseau.ouvrir(&self.contexte, cookie, t, &mut self.tampon)?;
         let preuve = entete(r, "Obole-Preuve").ok_or(Refus)?;
-        let marque = s.lien.as_ref().ok_or(Refus)?.verifier(preuve, &Requete::nouvelle(r.method().as_str(), r.url(), corps), t, TOLERANCE)?;
-        if !self.rejeu.nouvelle(marque, t) || self.revoquees.contains_key(&s.id) {
+        let requete = Requete::nouvelle(r.method().as_str(), r.url(), corps);
+        let s = self.trousseau.admettre(&self.contexte, cookie, preuve, &requete, &self.rejeu, t, &mut self.tampon)?;
+        if self.revoquees.contains_key(&s.id) {
             return Err(Refus);
         }
         Ok((s.id, s.expiration, String::from_utf8_lossy(s.donnees).into_owned()))
@@ -58,7 +57,7 @@ fn main() {
     let mut site = Site {
         trousseau: Trousseau::generer(Reglages::default(), heure()).unwrap(),
         contexte: Contexte::nouveau("http://localhost:8787", "__Host-obole", "demo"),
-        rejeu: AntiRejeu::new(TOLERANCE),
+        rejeu: AntiRejeu::new(30),
         revoquees: HashMap::new(),
         tampon: Tampon::new(),
     };
