@@ -1,0 +1,69 @@
+(* Obole v1 : un jeton expiré reste secret et infalsifiable, MÊME SI le serveur est
+   entièrement piraté après la destruction de la clé de son époque.
+
+   L'adversaire choisit des paires de contenus, reçoit les jetons de l'un des deux (bit b),
+   peut faire ouvrir d'autres jetons, et reçoit C3, le maillon que le serveur garde une fois
+   l'époque 2 sortie de la fenêtre. C3 donne toutes les clés suivantes.
+
+   Correspondance avec la spécification (§ 3 et 4) :
+     C(e+1) = F(C(e), chaine)     K(e) = F(C(e), jeton)     F = HKDF-Expand-SHA-256
+     enc = AEGIS-256 avec un nonce aléatoire de 256 bits, placé dans le jeton
+   L'époque visée est la 2. C0 est uniforme ; les époques antérieures n'ajoutent que
+   des étapes identiques à C0 -> C1.
+
+   Modèle standard, sans oracle aléatoire. Lancer : cryptoverif expiration.ocv *)
+
+param Ns, No.
+
+type cle [large, fixed].
+type etiquette [bounded].
+type contenu [bounded].
+
+const chaine: etiquette.
+const jeton: etiquette.
+
+proba Pprf.
+expand PRF_large(cle, etiquette, cle, F, Pprf).
+
+proba Penc.
+proba Pctxt.
+expand AEAD(cle, bitstring, bitstring, bitstring, enc, dec, injbot, Z, Penc, Pctxt).
+
+(* Tous les contenus ont ici la même longueur : la taille d'un jeton révèle celle du contenu. *)
+fun coder(contenu): bitstring [data].
+const nul: bitstring.
+equation forall m: contenu; Z(coder(m)) = nul.
+
+event emis(bitstring, bitstring).
+event ouvert(bitstring, bitstring).
+
+query secret b.
+query c: bitstring, d: bitstring; event(ouvert(c, d)) ==> event(emis(c, d)).
+
+let Sceller(k: cle, choix: bool) =
+  foreach i <= Ns do
+  Osceller(m0: contenu, m1: contenu, d: bitstring) :=
+    let m: contenu = if_fun(choix, m0, m1) in
+    c <- enc(coder(m), d, k);
+    event emis(c, d);
+    return(c).
+
+let Ouvrir(k: cle) =
+  foreach j <= No do
+  Oouvrir(c: bitstring, d: bitstring) :=
+    let injbot(x) = dec(c, d, k) in
+      event ouvert(c, d);
+      return(true)
+    else
+      return(false).
+
+process
+  Ostart() :=
+    b <-R bool;
+    C0 <-R cle;
+    C1 <- F(C0, chaine);
+    C2 <- F(C1, chaine);
+    K2 <- F(C2, jeton);
+    C3 <- F(C2, chaine);
+    return;
+    (run Sceller(K2, b) | run Ouvrir(K2) | (Opirater() := return(C3)))

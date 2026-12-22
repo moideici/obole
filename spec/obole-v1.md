@@ -1,0 +1,85 @@
+# The Obole v1 session token
+
+**Status:** draft, 22 December 2026. Research prototype: not audited, not for real sessions.
+
+This document is normative. Test vectors: [`vecteurs/vecteurs.json`](../vecteurs/vecteurs.json).
+
+## 1. Conventions
+MUST, SHOULD and MAY are those of RFC 2119. `‖` is concatenation. `BEn(x)` is the big-endian encoding of `x` on `n` bits. Quoted strings are ASCII bytes. `b64` is base64url without padding (RFC 4648, § 5); decoders MUST reject padding, foreign characters and non-zero trailing bits. Times are Unix seconds.
+
+| Name | Definition |
+|---|---|
+| `Expand(k, info)` | HKDF-Expand-SHA-256 (RFC 5869), 32-byte output |
+| `HKDF(ikm, info)` | HKDF-SHA-256 with an absent salt, 32-byte output |
+| `AEGIS-256` | RFC 10032, with a **32-byte** tag |
+| `X-Wing` | `draft-connolly-cfrg-xwing-kem` (ML-KEM-768 + X25519): 1216-byte public key, 1120-byte ciphertext |
+
+## 2. Parameters
+`P`: epoch length in seconds, `P ≥ 1` (default 3600). `W`: window, `1 ≤ W ≤ 200` epochs (default 24). The epoch of time `t` is `e(t) = ⌊t / P⌋`.
+
+## 3. Keyring
+A keyring is a list of 1 to 8 **segments**. Segment `s` starts at epoch `start_s` with a uniform 32-byte `C(start_s)` and serves until the next segment starts. Within a segment:
+
+```
+C(e+1) = Expand(C(e), "obole/v1/chaine" ‖ BE64(e))
+K(e)   = Expand(C(e), "obole/v1/jeton"  ‖ BE64(e))
+```
+
+- When the current epoch is `E`, a server MUST hold no `C(e)` or `K(e)` with `e < E − W`, and MUST erase them when `E` advances. The current epoch never decreases.
+- A server SHOULD refuse to advance by more than `W` epochs without operator confirmation: erasure is irreversible.
+- A new segment MUST start at `E + 2` or later, so that every server can receive it in time.
+
+### 3.1 Export
+The plaintext below is encrypted as a Mercure v1 file to the receiving servers' public keys. Importers MUST reject any other shape.
+
+```
+"obole/v1/cles\n" ‖ BE32(P) ‖ BE8(W) ‖ BE64(E) ‖ BE8(n) ‖ n × ( BE64(start) ‖ BE64(position) ‖ C(position) )
+```
+
+`position` is `max(E − W, start)` for the first segment, `start` for the others. Starts are strictly increasing. Exports MUST be deleted after import: a kept export defeats erasure.
+
+## 4. Token
+
+```
+token     = b64( BE8(e mod 256) ‖ nonce ‖ ct ‖ tag )        nonce: 32 random bytes, tag: 32 bytes
+plaintext = flag ‖ BE40(expiry) ‖ session id (16) ‖ [ L (32) if flag = 1 ] ‖ data
+context   = SHA-256( "obole/v1/contexte" ‖ f(site) ‖ f(name) ‖ f(usage) ),   f(x) = BE64(|x|) ‖ x
+(ct, tag) = AEGIS-256.Encrypt(key = K(e), nonce, ad = context, plaintext)
+```
+
+A token is at most 3800 characters. `flag` is 0 or 1.
+
+**Sealing** at time `t`: `e = e(t)`; require `t < expiry ≤ t + P·W`.
+
+**Opening** at time `t`:
+1. Reject if longer than 3800 characters or if `b64` decoding fails, or if shorter than 87 bytes.
+2. Let `e` be the only epoch in `[e(t) − W, e(t) + 1]` congruent to the first byte. Reject if there is none, or if `K(e)` is not held.
+3. Decrypt. Reject on failure.
+4. Reject if `expiry ≤ t`, if `flag > 1`, or if `flag = 1` and `L` is truncated.
+
+All rejections MUST look the same to the client.
+
+## 5. Link
+At login, over TLS:
+1. The browser generates an **ephemeral** X-Wing key pair and sends `pk`.
+2. The server authenticates the user, checks `pk` (FIPS 203 encapsulation-key check, canonical X25519 part), and computes `(ss, ct) = X-Wing.Encaps(pk)`.
+3. Both sides derive `L = HKDF(ss, "obole/v1/lien" ‖ SHA-256(pk ‖ ct))`.
+4. The server seals `L` in the token (`flag = 1`), sends `ct`, and forgets `L`.
+5. The browser stores `L` as a non-extractable key and erases its secret key.
+
+Renewed tokens carry the same `L` and session id.
+
+## 6. Proof
+Each request carries the header `Obole-Preuve: b64( BE40(date) ‖ random (16) ‖ mac )`, 71 characters:
+
+```
+mac = HMAC-SHA-256(L, "obole/v1/preuve" ‖ BE40(date) ‖ random
+                      ‖ BE32(|method|) ‖ method ‖ BE32(|target|) ‖ target ‖ SHA-256(body))
+```
+
+`target` is the path and query exactly as sent. An empty body has the hash of the empty string.
+
+The server opens the token, then checks `mac` in constant time and `|date − t| ≤ 30`. If `flag = 1`, a request without a valid proof MUST be rejected. A server SHOULD remember the first 16 bytes of accepted `mac` values for 61 seconds and reject repeats; it MUST do so if repeating a request is harmful.
+
+## 7. Limits
+A copy of the whole browser profile contains both the cookie and `L`. See [`docs/5-securite.md`](../docs/5-securite.md).

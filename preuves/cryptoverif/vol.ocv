@@ -1,0 +1,82 @@
+(* Obole v1 : un cookie volé ne sert à rien sans la clé du navigateur.
+
+   L'adversaire a le cookie de la victime, tout l'échange de connexion (clé publique et
+   chiffré X-Wing), toutes les preuves déjà émises, et peut ouvrir ses propres sessions.
+   Si le serveur accepte une requête pour la session de la victime, c'est que son
+   navigateur a signé exactement cette requête (méthode, cible, corps, date, aléa).
+
+   Hypothèses : X-Wing est un KEM sûr, HKDF et HMAC-SHA-256 sont pseudo-aléatoires, AEGIS-256
+   est un AEAD. L'adversaire écoute la connexion, il ne la modifie pas (TLS l'en empêche).
+
+   Lancer : cryptoverif vol.ocv *)
+
+param Np, Nv, Na.
+
+type graine [large, fixed].
+type cle [large, fixed].
+type pub [bounded].
+type sec [bounded].
+type chif [large, bounded].
+type paire [bounded].
+type id [large, fixed].
+type cleA [large, fixed].
+type mac [large, fixed].
+
+proba Pkem.
+proba Pcollpk.
+proba Pcollct.
+expand IND_CCA2_KEM(graine, pub, sec, cle, chif, paire, pkgen, skgen, encap, pair, decap, injbotk, Pkem, Pcollpk, Pcollct).
+
+(* L = HKDF(ss, "lien" || SHA-256(pk || ct)) *)
+fun echange(pub, chif): bitstring [data].
+proba Pkdf.
+expand PRF_large(cle, bitstring, cle, KDF, Pkdf).
+
+proba Pmac.
+expand PRF_large(cle, bitstring, mac, HMAC, Pmac).
+
+proba Penc.
+proba Pctxt.
+expand AEAD(cleA, bitstring, bitstring, bitstring, enc, dec, injbot, Z, Penc, Pctxt).
+
+(* Contenu du cookie : identifiant de session et clé de lien, à longueur fixe. *)
+fun contenu(id, cle): bitstring [data].
+const nul: bitstring.
+equation forall s: id, l: cle; Z(contenu(s, l)) = nul.
+
+event signee(bitstring).
+event acceptee(bitstring).
+query r: bitstring; event(acceptee(r)) ==> event(signee(r)).
+
+let Navigateur(L: cle) =
+  foreach i <= Np do
+  Osigner(r: bitstring) :=
+    event signee(r);
+    return(HMAC(L, r)).
+
+let Serveur(K: cleA, d: bitstring, victime: id) =
+  foreach j <= Nv do
+  Orequete(c: bitstring, r': bitstring, m: mac) :=
+    let injbot(contenu(s: id, l: cle)) = dec(c, d, K) in
+    if s = victime && HMAC(l, r') = m then
+    event acceptee(r').
+
+(* Sessions de l'adversaire : il choisit même leur clé de lien. *)
+let Autres(K: cleA, d: bitstring, victime: id) =
+  foreach a <= Na do
+  Oouvrir_session(la: cle) :=
+    sa <-R id;
+    ca <- enc(contenu(sa, la), d, K);
+    return(ca, sa).
+
+process
+  Ostart(d: bitstring) :=
+    K <-R cleA;
+    g <-R graine;
+    pk <- pkgen(g);
+    victime <-R id;
+    let pair(ss: cle, ct: chif) = encap(pk) in
+    L <- KDF(ss, echange(pk, ct));
+    cookie <- enc(contenu(victime, L), d, K);
+    return(pk, ct, cookie, victime);
+    (run Navigateur(L) | run Serveur(K, d, victime) | run Autres(K, d, victime))

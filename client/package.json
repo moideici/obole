@@ -1,0 +1,13 @@
+{
+  "name": "obole-client",
+  "version": "0.1.0-alpha",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild demo.js sw.js --bundle --format=esm --minify --outdir=dist",
+    "test": "node --test vecteurs.test.js",
+    "test:vol": "node --test vol.test.js"
+  },
+  "dependencies": { "@noble/post-quantum": "0.8.1" },
+  "devDependencies": { "esbuild": "^0.25.0", "playwright-core": "^1.56.0" }
+}

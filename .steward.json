@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "nom": "obole",
+  "famille": null,
+  "type": "bibliotheque",
+  "branche": "main",
+  "commandes": { "lancer": "cargo run --release --example demo", "tester": "cargo test", "construire": "cargo build --release", "deployer": "" },
+  "dossiers": { "code": "src", "tests": "tests", "client": "client", "preuves": "preuves", "spec": "spec", "vecteurs": "vecteurs", "exemples": "examples" },
+  "worktrees": { "max": 3, "joursSansCommit": 14 }
+}
