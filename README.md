@@ -4,7 +4,7 @@
 
 > ⚠️ **Prototype de recherche.** Aucun audit, aucune relecture. **Pas de vraies sessions.**
 
-Petit frère de [Janus](../janus) et [Mercure](../mercure). L'obole est la pièce qu'on donne à Charon pour passer.
+Petit frère de [Janus](https://github.com/moideici/janus) et de Mercure. L'obole est la pièce qu'on donne à Charon pour passer.
 
 | | Mesuré (Ryzen 7 260, un cœur) |
 |---|---|
@@ -27,6 +27,8 @@ Petit frère de [Janus](../janus) et [Mercure](../mercure). L'obole est la pièc
 La clé vit en mémoire. Quand le dernier onglet du site se ferme, il faut se reconnecter, ou rouvrir la session d'un geste avec une passkey (en option).
 
 ## Lancer
+> Obole a besoin de Mercure, cherché dans `../mercure`, qui n'est pas encore public : sans lui, la partie Rust ne compile pas. La spécification, les preuves, `preuves/verifier.py` et le client JavaScript se lisent et se vérifient sans.
+
 ```bash
 cargo test
 cargo run --release --example banc

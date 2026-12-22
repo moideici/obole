@@ -8,7 +8,7 @@ La v1 cookies, « cookie volé » et « profil copié » compris. Tests, vecteur
 - La passkey n'a été essayée qu'avec l'authentificateur virtuel de Chromium, pas avec Windows Hello ni un téléphone.
 - Le client n'a tourné que sous Chromium : ni Firefox, ni Safari.
 - Mode secret, fuzzing, relecture : `3-plan.md`.
-- Pas de dépôt distant pour l'instant.
+- Dépôt public : `moideici/obole`. Mercure est privé, donc la partie Rust ne compile pas pour les autres.
 
 ## Pièges
 - Dépend de `../mercure/mercure-rs` par chemin : les deux dossiers restent côte à côte.
