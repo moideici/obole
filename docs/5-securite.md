@@ -11,8 +11,14 @@
 | Copier tout le profil du navigateur | Clé en mémoire seulement ; avec passkey, le disque n'a que la clé emballée |
 | Intercepter une preuve | Liée à la méthode, à la cible et au corps, valable 30 s, une seule fois |
 | Enregistrer la connexion pour la casser plus tard | X-Wing, clé éphémère du navigateur |
+| Formulaire posté depuis un autre site (CSRF) | Le service worker ne signe que ce qui vient d'une page du site |
+| Trousseau fabriqué, ou ancien trousseau remis en place | Empreinte de l'export, transmise à part |
 
 ## Non couvert
+- Une **navigation GET** venue d'un autre site est signée et reçoit même les cookies `SameSite=Strict` : une requête GET ne doit rien modifier.
+- Un serveur redémarré oublie les preuves déjà vues : elles repassent pendant 30 s au plus.
+- L'identité Mercure d'un serveur volée ouvre aussi les exports suivants : `renouveler` ne suffit pas, il faut changer l'identité.
+- Une redirection vers un autre site emporte l'en-tête de preuve (déjà utilisée) et déclenche un contrôle CORS.
 - Lecture de la mémoire du navigateur, script malveillant dans la page, logiciel malveillant actif : la clé se vole ou s'utilise en direct. Le système peut aussi écrire la mémoire dans le fichier d'échange.
 - Clé emballée volée **et** passkey compromise.
 - Quelqu'un qui **modifie** la connexion : il peut remplacer la clé du navigateur. C'est TLS qui l'empêche.
@@ -32,7 +38,11 @@
 
 **Ce que les modèles ne couvrent pas :** la chaîne est modélisée sur trois maillons (la suite est la même étape répétée), le rejeu, les dates et la passkey n'y sont pas, et le code Rust n'est pas lié aux modèles. Personne d'autre ne les a relus.
 
+## Relecture
+Le 22/12/2026, un autre modèle a relu la branche. Il a trouvé une faille CSRF bloquante, une clé qui revenait après déconnexion, des maillons mal effacés et un import non authentifié. Tout est corrigé et couvert par un test. Ce n'est pas un audit.
+
 ## Vérifications
+- Mémoire rendue au système fouillée : aucun maillon de la chaîne n'y reste, avec un témoin.
 - Chaque caractère d'un jeton remplacé par 69 autres, toutes les troncatures, 200 000 entrées quelconques : aucune acceptée, aucune panique.
 - Vecteur 1 de la RFC 10032. Vecteurs d'Obole reproduits par `preuves/verifier.py`, sans aucun code commun, et par le client JavaScript avec une autre bibliothèque X-Wing.
 - Aucune allocation sur le chemin rapide (compteur).

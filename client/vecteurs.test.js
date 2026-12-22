@@ -17,3 +17,17 @@ test("le lien et les preuves sont ceux de Rust", async () => {
   for (const p of v.preuves)
     assert.equal(await prouver(cle, p.methode, p.cible, hex(p.corps), p.date, hex(v.alea_preuve)), p.preuve);
 });
+
+test("une réponse en retard ne ramène pas la clé après la déconnexion", async () => {
+  let repondre;
+  const page = { postMessage: (m, ports) => { if (m.obole === "rendre") repondre = () => ports[0].postMessage({ cle: "ancienne", date: 5 }); } };
+  globalThis.self = { clients: { matchAll: async () => [page] } };
+  const { recevoir } = await import("./obole.js?retard");
+  const envoyer = (data) => new Promise((ok) => { recevoir({ data, ports: [{ postMessage: ok }] }); });
+  const enCours = envoyer({ obole: "donner" });
+  await new Promise((r) => setTimeout(r, 20));
+  await envoyer({ obole: "etat", etat: { cle: null, date: 9 } });
+  repondre();
+  assert.equal((await enCours).cle, null);
+  assert.equal((await envoyer({ obole: "donner" })).cle, null);
+});

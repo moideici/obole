@@ -79,10 +79,11 @@ fn main() {
         };
         let texte = |t: &str| Response::from_string(t).with_header(h("Content-Type", "text/plain; charset=utf-8"));
         let refus = || texte("Refusé").with_status_code(401);
-        let rep = match (r.method(), r.url()) {
+        let rep = match (r.method(), r.url().trim_end_matches('?')) {
             (Method::Get, "/") => fichier("demo.html", "text/html; charset=utf-8"),
             (Method::Get, "/demo.js") => fichier("dist/demo.js", "text/javascript"),
             (Method::Get, "/sw.js") => fichier("dist/sw.js", "text/javascript"),
+            (Method::Get, "/ancien") => texte("").with_status_code(302).with_header(h("Location", "/moi")),
             (Method::Post, "/connexion") => match site.connexion(&corps) {
                 Ok((cookie, chiffre)) => texte(&chiffre).with_header(h("Set-Cookie", &cookie)),
                 Err(_) => refus(),

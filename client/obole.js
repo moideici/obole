@@ -43,11 +43,15 @@ export async function prouver(cle, methode, cible, corps = new Uint8Array(), dat
 // au service worker, que le navigateur arrête et relance sans prévenir.
 // Quand le dernier onglet du site se ferme, la clé disparaît.
 
-let cle = null;
+// Chaque copie est datée : la plus récente gagne, et une déconnexion compte comme une
+// écriture. Une réponse en retard ou un onglet oublié ne ramène donc pas une vieille clé.
+let etat = { cle: null, date: 0 };
+const adopter = (e) => { if (e && e.date > etat.date) etat = e; };
+const ecrire = (cle) => { etat = { cle, date: Math.max(Date.now(), etat.date + 1) }; };
 
 const demander = (cible, message, attente) => new Promise((ok) => {
   const { port1, port2 } = new MessageChannel();
-  const fin = (c) => { clearTimeout(minuterie); port1.close(); ok(c ?? null); };
+  const fin = (r) => { clearTimeout(minuterie); port1.close(); ok(r ?? null); };
   const minuterie = setTimeout(fin, attente, null);
   port1.onmessage = (e) => fin(e.data);
   cible.postMessage(message, [port2]);
@@ -55,58 +59,82 @@ const demander = (cible, message, attente) => new Promise((ok) => {
 
 // À appeler dans chaque page. Rend vrai si la session est déverrouillée.
 export async function demarrer(sw = "/sw.js") {
-  navigator.serviceWorker.addEventListener("message", (e) => {
-    if (e.data?.obole === "rendre") e.ports[0].postMessage(cle);
-    if (e.data?.obole === "oublier") cle = null;
+  const conteneur = navigator.serviceWorker;
+  conteneur.addEventListener("message", (e) => {
+    if (e.data?.obole === "rendre") e.ports[0].postMessage(etat);
+    if (e.data?.obole === "etat") adopter(e.data.etat);
   });
-  navigator.serviceWorker.startMessages();
-  await navigator.serviceWorker.register(sw, { type: "module" });
-  await navigator.serviceWorker.ready;
-  if (!navigator.serviceWorker.controller)
-    await new Promise((ok) => navigator.serviceWorker.addEventListener("controllerchange", ok, { once: true }));
-  cle ??= await demander(navigator.serviceWorker.controller, { obole: "donner" }, 1000);
-  return cle !== null;
+  conteneur.startMessages();
+  await conteneur.register(sw, { type: "module" });
+  const { active } = await conteneur.ready;
+  if (!conteneur.controller) {
+    // Première visite, ou rechargement forcé (Maj+F5) : la page demande à être prise en charge.
+    const pris = new Promise((ok) => conteneur.addEventListener("controllerchange", ok, { once: true }));
+    active.postMessage({ obole: "prendre" });
+    await Promise.race([pris, new Promise((ok) => setTimeout(ok, 3000))]);
+    if (!conteneur.controller) throw new Error("Service worker indisponible : recharge la page.");
+  }
+  adopter(await demander(conteneur.controller, { obole: "donner" }, 1000));
+  return etat.cle !== null;
 }
 
-export async function garderLien(nouvelle) {
-  cle = nouvelle;
-  await demander(navigator.serviceWorker.controller, { obole: "garder", cle }, 1000);
-}
+const publier = async (cle) => {
+  ecrire(cle);
+  await demander(navigator.serviceWorker.controller, { obole: "etat", etat }, 1000);
+};
+export const garderLien = (cle) => publier(cle);
+export const oublierLien = () => publier(null);
 
-export async function oublierLien() {
-  cle = null;
-  await demander(navigator.serviceWorker.controller, { obole: "oublier" }, 1000);
-}
+// --- Côté service worker ---
 
-// Côté service worker.
-async function retrouver(sauf) {
-  if (cle) return cle;
-  const pages = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((p) => p.id !== sauf);
-  if (!pages.length) return null;
-  // La première page qui a la clé répond ; une page figée ne bloque pas les autres.
-  const trouvee = await Promise.any(pages.map(async (p) => (await demander(p, { obole: "rendre" }, 300)) ?? Promise.reject())).catch(() => null);
-  return (cle ??= trouvee);
+const fenetres = () => self.clients.matchAll({ type: "window", includeUncontrolled: true });
+
+async function retrouver() {
+  if (!etat.date) {
+    // Le navigateur vient de relancer le service worker : on demande à toutes les pages.
+    const reponses = await Promise.all((await fenetres()).map((p) => demander(p, { obole: "rendre" }, 300)));
+    reponses.forEach(adopter);
+  }
+  return etat;
 }
 
 export async function recevoir(e) {
-  const repondre = (v) => e.ports[0].postMessage(v);
-  if (e.data?.obole === "donner") repondre(await retrouver(e.source.id));
-  if (e.data?.obole === "garder") { cle = e.data.cle; repondre(true); }
-  if (e.data?.obole === "oublier") {
-    cle = null;
-    for (const p of await self.clients.matchAll({ includeUncontrolled: true })) p.postMessage({ obole: "oublier" });
-    repondre(true);
+  if (e.data?.obole === "prendre") await self.clients.claim();
+  if (e.data?.obole === "donner") e.ports[0].postMessage(await retrouver());
+  if (e.data?.obole === "etat") {
+    adopter(e.data.etat);
+    for (const p of await fenetres()) p.postMessage({ obole: "etat", etat });
+    e.ports[0].postMessage(true);
   }
 }
 
-export async function signer(requete, url) {
-  const lien = await retrouver();
-  if (!lien) return fetch(requete);
+// Faut-il s'occuper de cette requête ? Sinon, le navigateur l'envoie lui-même, sans preuve.
+//
+// Un formulaire posté depuis un autre site arrive ici comme une navigation. Le refaire
+// lui donnerait les cookies `SameSite` et l'origine du site : une porte ouverte aux
+// requêtes forgées (CSRF). On n'accepte donc que celles qui viennent d'une page du site.
+export function aSigner(requete) {
+  const { origin } = self.location;
+  if (new URL(requete.url).origin !== origin || requete.credentials === "omit" || requete.headers.has("obole-sans-preuve")) return false;
+  if (requete.mode !== "navigate" || requete.method === "GET") return true;
+  return requete.referrer.startsWith(`${origin}/`);
+}
+
+export async function signer(requete) {
+  const { cle } = await retrouver();
+  if (!cle) return fetch(requete);
   const avecCorps = !["GET", "HEAD"].includes(requete.method);
   const corps = avecCorps ? new Uint8Array(await requete.clone().arrayBuffer()) : undefined;
-  const entetes = new Headers(requete.headers);
-  entetes.set("obole-preuve", await prouver(lien, requete.method, url.pathname + url.search, corps));
   // Une navigation ne se recopie pas : on refait la requête, redirections laissées au navigateur.
-  return fetch(url, { method: requete.method, headers: entetes, body: corps, credentials: "same-origin",
-    redirect: requete.redirect, cache: requete.cache, signal: requete.signal });
+  const envoyer = async (url, methode, corps) => {
+    const entetes = new Headers(requete.headers);
+    const cible = url.split("#")[0].slice(self.location.origin.length);
+    entetes.set("obole-preuve", await prouver(cle, methode, cible, corps));
+    return fetch(url, { method: methode, headers: entetes, body: corps, credentials: requete.credentials,
+      redirect: requete.redirect, cache: requete.cache, signal: requete.signal });
+  };
+  const r = await envoyer(requete.url, requete.method, corps);
+  // Redirection suivie par fetch : la preuve était celle de la première adresse. On la refait.
+  const suivie = r.redirected && r.status === 401 && new URL(r.url).origin === self.location.origin;
+  return suivie ? envoyer(r.url, requete.method === "HEAD" ? "HEAD" : "GET") : r;
 }

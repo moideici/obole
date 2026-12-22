@@ -5,7 +5,9 @@ import { deriverLien, garderLien } from "./obole.js";
 // `envoyer(clePublique)` fait la connexion et rend le chiffré renvoyé par le serveur.
 // Avec `passkey`, la session se rouvre après un redémarrage par un geste (`deverrouiller`).
 export async function lier(envoyer, { passkey = false } = {}) {
-  const coffre = passkey ? await ouvrirCoffre((await lire("coffre"))?.id) : null; // tant que le clic compte encore
+  // D'abord la passkey, tant que le clic compte encore. Si l'ancienne ne répond plus
+  // (supprimée, par exemple), on l'oublie : le prochain essai en créera une autre.
+  const coffre = passkey ? await ouvrirCoffre((await lire("coffre"))?.id).catch(async (e) => { await effacerCoffre(); throw e; }) : null;
   const { publicKey, secretKey } = xwing.keygen();
   const chiffre = await envoyer(publicKey);
   const secret = xwing.decapsulate(chiffre, secretKey);

@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -38,6 +39,64 @@ test("le cookie seul, ou une preuve rejouée, est refusé", () => avec(async (co
   assert.equal(await voleur({}), 401);
   assert.ok(preuve, "une preuve a été interceptée");
   assert.equal(await voleur({ "obole-preuve": preuve }), 401);
+}));
+
+test("un autre site ne peut pas faire agir la session", () => avec(async (contexte, page) => {
+  // 127.0.0.1 et localhost sont deux sites différents pour le navigateur.
+  const pirate = createServer((q, r) => {
+    r.setHeader("content-type", "text/html");
+    if (q.url.includes("discret")) r.setHeader("referrer-policy", "no-referrer");
+    r.end(`<form method="post" action="${SITE}/sortie"><button id="go">Jouer</button></form>`);
+  }).listen(8798, "127.0.0.1");
+  try {
+    await ouvrir(page);
+    await clic(page, "#entrer", "Bonjour Camille");
+    const piege = await contexte.newPage();
+    for (const chemin of ["/", "/discret"]) {
+      await piege.goto(`http://127.0.0.1:8798${chemin}`);
+      await Promise.all([piege.waitForURL(`${SITE}/sortie`), piege.click("#go")]);
+      assert.equal(await piege.textContent("body"), "Refusé", chemin);
+    }
+    await clic(page, "#moi", "Bonjour Camille");
+    // Témoin : le même formulaire, posté par le site lui-même, passe.
+    await page.evaluate(() => { document.body.insertAdjacentHTML("beforeend", '<form method="post" action="/sortie"><button id="go">x</button></form>'); });
+    await Promise.all([page.waitForURL(`${SITE}/sortie`), page.click("#go")]);
+    assert.equal(await page.textContent("body"), "À bientôt");
+  } finally { pirate.close(); }
+}));
+
+test("redirections, adresses et rechargement forcé", () => avec(async (contexte, page) => {
+  await ouvrir(page);
+  await clic(page, "#entrer", "Bonjour Camille");
+  const lire = (u, o) => page.evaluate(async ([u, o]) => (await fetch(u, o)).text(), [u, o]);
+  assert.equal(await lire("/ancien"), "Bonjour Camille");
+  assert.equal(await (await page.goto(`${SITE}/ancien`)).text(), "Bonjour Camille", "navigation redirigée");
+  await ouvrir(page);
+  assert.equal(await lire("/moi?"), "Bonjour Camille");
+  assert.equal(await lire("/moi#ancre"), "Bonjour Camille");
+  assert.equal(await lire("/moi", { credentials: "omit" }), "Refusé");
+  const second = await contexte.newPage();
+  await ouvrir(second);
+  const cdp = await contexte.newCDPSession(page);
+  await cdp.send("Page.reload", { ignoreCache: true }); // Maj+F5
+  await page.waitForSelector("body[data-pret]");
+  await clic(page, "#moi", "Bonjour Camille");
+}));
+
+test("se reconnecter dans un onglet met les autres à jour", () => avec(async (contexte, page) => {
+  await ouvrir(page);
+  await clic(page, "#entrer", "Bonjour Camille");
+  const second = await contexte.newPage();
+  await ouvrir(second);
+  await clic(page, "#entrer", "Bonjour Camille");
+  const cdp = await contexte.newCDPSession(page);
+  await cdp.send("ServiceWorker.enable");
+  for (const devant of [page, second, page, second]) {
+    await devant.bringToFront();
+    await cdp.send("ServiceWorker.stopAllWorkers");
+    await new Promise((r) => setTimeout(r, 300));
+    await clic(page, "#moi", "Bonjour Camille");
+  }
 }));
 
 test("la session survit aux onglets, aux navigations et à l'arrêt du service worker", () => avec(async (contexte, page) => {

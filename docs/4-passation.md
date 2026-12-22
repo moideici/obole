@@ -8,9 +8,11 @@ La v1 cookies, « cookie volé » et « profil copié » compris. Tests, vecteur
 - La passkey n'a été essayée qu'avec l'authentificateur virtuel de Chromium, pas avec Windows Hello ni un téléphone.
 - Le client n'a tourné que sous Chromium : ni Firefox, ni Safari.
 - Mode secret, fuzzing, relecture : `3-plan.md`.
-- Dépôt public : `moideici/obole`. Mercure est privé, donc la partie Rust ne compile pas pour les autres.
+- Dépôts publics : `moideici/obole` et `moideici/mercure`.
 
 ## Pièges
+- Le service worker refait les requêtes à la place du navigateur : tout ce que le navigateur vérifiait (origine, `SameSite`) doit être revérifié dans `aSigner`.
+- Un site en `Referrer-Policy: no-referrer` voit ses propres formulaires partir sans preuve. Utiliser `same-origin`, ou `fetch`.
 - Dépend de `../mercure/mercure-rs` par chemin : les deux dossiers restent côte à côte.
 - `.cargo/config.toml` ne se transmet pas aux projets qui dépendent d'Obole.
 - Un mandataire qui réécrit les URL casse les preuves : la cible signée est celle que voit le navigateur.

@@ -36,7 +36,7 @@ The plaintext below is encrypted as a Mercure v1 file to the receiving servers' 
 "obole/v1/cles\n" ‖ BE32(P) ‖ BE8(W) ‖ BE64(E) ‖ BE8(n) ‖ n × ( BE64(start) ‖ BE64(position) ‖ C(position) )
 ```
 
-`position` is `max(E − W, start)` for the first segment, `start` for the others. Starts are strictly increasing. Exports MUST be deleted after import: a kept export defeats erasure.
+`position` is `max(E − W, start)` for the first segment, `start` for the others. Starts are strictly increasing. Server public keys are public, so an export proves nothing about its author: importers MUST compare the SHA-256 of the exported file with a value received over an authenticated channel. This also stops the replay of an old export. Exports MUST be deleted after import: a kept export defeats erasure.
 
 ## 4. Token
 
@@ -87,9 +87,14 @@ mac = HMAC-SHA-256(L, "obole/v1/preuve" ‖ BE40(date) ‖ random
                       ‖ BE32(|method|) ‖ method ‖ BE32(|target|) ‖ target ‖ SHA-256(body))
 ```
 
-`target` is the path and query exactly as sent. An empty body has the hash of the empty string.
+`target` is the path and query exactly as sent, including a trailing `?`, without the fragment. A redirected request needs a new proof for its new target. An empty body has the hash of the empty string.
 
 The server opens the token, then checks `mac` in constant time and `|date − t| ≤ 30`. If `flag = 1`, a request without a valid proof MUST be rejected. A linked token without a valid proof, and an unlinked token where a linked one is expected, are both rejections. A server MUST remember the first 16 bytes of accepted `mac` values for at least 61 seconds and reject repeats. This memory is per server.
+
+### 6.1 Requests signed by a service worker
+A service worker re-issues requests under the site's own origin, which defeats `SameSite`, `Origin` and `Sec-Fetch-Site`. It MUST NOT sign or re-issue a non-GET navigation unless its referrer is a page of the same origin, and MUST leave requests with credentials mode `omit` alone. Cross-site GET navigations MAY be signed, so GET MUST be free of side effects.
+
+When several pages hold `L`, copies carry a date, the most recent wins, and a logout is a dated write.
 
 ## 7. Limits
 An attacker who reads the browser's memory, or runs code in the page, can use `L`. See [`docs/5-securite.md`](../docs/5-securite.md).
